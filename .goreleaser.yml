@@ -12,7 +12,7 @@ builds:
       - -s -w -X github.com/boi-family/boi-cli/internal/transport/cli.Version={{.Version}}
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: >-
       boi_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     wrap_in_directory: true

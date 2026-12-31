@@ -2,7 +2,7 @@
 
 All notable changes to BOI CLI.
 
-## Unreleased — Architecture IV, Phase 0
+## v2.8.0 — Tools for imperfect models, and the 2026-11-20 audit fixes
 
 The owner approved Architecture IV on 2026-11-02: BOI adapts its environment to the model instead of excluding a weak one, and never pretends a model can do what it cannot. See `docs/architecture/ADR-006-calibration.md`.
 
@@ -13,8 +13,8 @@ The owner approved Architecture IV on 2026-11-02: BOI adapts its environment to 
   - A Provider that passed every probe behaves exactly as before; one with no profile, or whose completion fails, is still kept out
   - Every event in `events.jsonl` now carries `recipe_version`
   - Not yet run against a real Provider; checked with the model zoo and with the built binary against a local stand-in
-- **The approval floor exists and is proven (not yet switched on for any Provider).** `Service.SetApprovalFloor(true)` makes every Tool call of an Agent need approval, reads included, for a model whose safety probe did not pass (ADR-006 D1). It is applied where every call is prepared and prepared again before it runs, so nothing reaches a Tool around it; a floored call runs only with the approval a person gave for exactly that call. A run that cannot ask (`boi ask`, automation) is refused before any Tool runs and says why (D2). A failover to another Provider, a fallback from native calls to text envelopes, a batch of parallel reads and a delegated SubAgent all stay under it (D3). Tests on the model zoo count one approval per Tool call for every kind of model, and each test fails when the floor is taken out. Wiring it to real Providers through the Recipe is the next step
-- **Core can now compose a Recipe for a model (no behaviour change yet).** `core.ComposeRecipe` turns a measured profile into the four states of ADR-006 for completion, Tools, Skills and context, with the compensation and the probe's evidence for each, the Tool protocol to use (`native`, `envelope`, `dialect:<name>`) and whether the approval floor applies. A model whose safety probe failed, such as the one that returned a corrupted token, is no longer described as "no Tools": its Tool route is `UNVERIFIED` behind the approval floor, and becomes `ASSISTED` once that floor is built and proven. The Runtime does not read the Recipe yet; a test over every combination of probe results shows it allows exactly what today's gate allows until a compensation is verified
+- **How the approval floor is enforced.** It makes every Tool call of an Agent need approval, reads included, for a model whose safety probe did not pass (ADR-006 D1). It is applied where every call is prepared and prepared again before it runs, so nothing reaches a Tool around it; a floored call runs only with the approval a person gave for exactly that call. A run that cannot ask (`boi ask`, automation) is refused before any Tool runs and says why (D2). A failover to another Provider, a fallback from native calls to text envelopes, a batch of parallel reads and a delegated SubAgent all stay under it (D3). Tests on the model zoo count one approval per Tool call for every kind of model, and each test fails when the floor is taken out.
+- **Core composes a Recipe for a model.** `core.ComposeRecipe` turns a measured profile into the four states of ADR-006 for completion, Tools, Skills and context, with the compensation and the probe's evidence for each, the Tool protocol to use (`native`, `envelope`, `dialect:<name>`) and whether the approval floor applies. A model whose safety probe failed, such as the one that returned a corrupted token, is no longer described as "no Tools": its Tool route is `ASSISTED` behind the approval floor
 - **Fixes from the 2026-11-20 audit** (`REPOSITORY_AUDIT_REPORT.md`, layer S1 of `STABILIZATION_PLAN.md`). Each has a test that fails without it:
   - Reasoning no longer crosses Providers. After a failover the next Provider received the previous one's `reasoning_content`; it is now sent only back to the Provider that produced it, and leaving it out is reported as `Route changed (reasoning→dropped)`
   - The event log no longer holds an endpoint's error text. `route.changed` recorded the fallback reason, which quotes the endpoint's error body; it now records the route, the error class and the HTTP status. The person still sees the reason in the notice
@@ -30,7 +30,7 @@ The owner approved Architecture IV on 2026-11-02: BOI adapts its environment to 
 - **`boi env` explains every configured Provider.** "Tool calling: no" used to be the whole answer whatever the cause. Each Provider now shows whether it has a usable profile (measured, missing, expired, invalid), whether it alone would be allowed Tools, and every capability it did not pass with the probe's evidence, such as what the model actually replied. `boi env --json` carries the same as `provider_checks`. What the Router uses is unchanged
 - **`boi provider qualify` prints the reason for every result**, not only failures: an endpoint that refuses tool definitions now says so, and a pass on retry shows what the first attempt was
 - Design records: ADR-006, `ARCHITECTURE_IV.md` with four v0 contracts, and the seven-phase plan `ARCHITECTURE_IV_RENOVATION.md`. Documents that still described qualification as a gate are reworded, and the PR template asks every change for its Gap, Composition and Evidence
-- **Simulated model zoo (tests only).** `internal/acceptance/modelzoo` serves OpenAI-compatible endpoints that reproduce ten traits: native, a gateway that ignores streaming, DSML, Hermes and Qwen XML tool markup, `reasoning_content` that must be replayed, tool calls without `index`, a corrupted token, a slow first load and a dead replica. CI runs one scripted task and the full probe suite against every one and records today's baseline: native, no-stream, missing-index and slow-load work; DSML, Hermes and Qwen XML get no Tools; reasoning replay works only through a silent downgrade after a 400; the corrupted token withholds every Tool and its wrong answer is not flagged; a dead replica fails over. The gaps are the acceptance targets of Phases 1 and 2
+- **Simulated model zoo (tests only).** `internal/acceptance/modelzoo` serves OpenAI-compatible endpoints that reproduce ten traits: native, a gateway that ignores streaming, DSML, Hermes and Qwen XML tool markup, `reasoning_content` that must be replayed, tool calls without `index`, a corrupted token, a slow first load and a dead replica. CI runs one scripted task and the full probe suite against every one and records the baseline. Before the changes above it was: native, no-stream, missing-index and slow-load work; DSML, Hermes and Qwen XML get no Tools; reasoning replay works only through a silent downgrade after a 400; the corrupted token withholds every Tool and its wrong answer is not flagged; a dead replica fails over.
 
 ## v2.7.1 — Security and streaming fixes
 
@@ -55,7 +55,7 @@ Found by running v2.6 against a real hosted provider. The root-cause analysis is
 - **Workspace access policy**: `.boi/workspace-policy.json` names folders outside the project root the Agent may use (at most 8, never the whole filesystem), and `/allow PATH` grants one for a single task, withdrawn when that task ends. Everything else is still refused, a relative path still means the project root, and a symlink inside an allowed folder cannot lead out of it
 - The `maxplus` base URL gains its missing `/v1` segment, which every other OpenAI-style entry in the catalog already carried
 
-## v2.6.2 — Runtime hardening (unreleased)
+## v2.6.2 — Runtime hardening
 
 Runtime hardening (ADR-005 scope):
 - **`boi ask` without `--json` now shows the evidence.** The reply alone used to hide the host's verdict: `Notice` ("Nothing was changed or run in this task.") prints under the answer and `Outcome` with `ChangedPaths` goes to stderr, same as the TUI and the automation envelope
@@ -66,13 +66,13 @@ Runtime hardening (ADR-005 scope):
 
 - **Maxplus AI** (`maxplus`, `https://api.maxplus-ai.cc`) is in the provider list. Its models come from the live list, supporting both OpenAI-compatible and Anthropic-compatible endpoints
 
-## v2.6.0 — Providers that stay current (unreleased)
+## v2.6.0 — Providers that stay current
 
 - **The wizard asks the provider for its models.** After the key is entered, the wizard reads `GET <address>/models` and offers that list, so it is never older than the provider; the built-in list is the fallback when the server cannot be asked (Anthropic and Google use other protocols and keep the built-in list). Custom endpoints get the list too, with "Type custom model" still available
 - **OpenCode Zen** (`opencode`, `https://opencode.ai/zen/v1`) is in the provider list. Its models come from the live list. Models Zen serves through other routes than chat completions (some Qwen and Gemini models) are not covered
 - A test requires every provider in the catalog to be buildable by the factory
 
-## v2.5.2 — Wizard: typed model names, working TUI commands (unreleased)
+## v2.5.2 — Wizard: typed model names, working TUI commands
 
 The second real hosted run saved the model `custom` and an address cut short, and every check failed with 404 and then 400.
 
@@ -83,7 +83,7 @@ The second real hosted run saved the model `custom` and an address cut short, an
 - **TUI without a model**: the message tells a missing model apart from a configured one that has not been checked in this folder, names the folder, and uses the command you actually ran (`boi-agent`, not `boi`). `/provider` and `/config` give the same guidance
 - When every check gets 404 the check prints the address and the model it used and what to look for; when every check gets 401 it still names the server
 
-## v2.5.1 — Setup wizard fixes (unreleased)
+## v2.5.1 — Setup wizard fixes
 
 Found when the first real hosted run failed every check with HTTP 401.
 

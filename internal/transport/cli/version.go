@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	Version   = "2.7.1"
+	Version   = "2.8.0"
 	BuildGo   = runtime.Version()
 	BuildArch = "Chimera"
 )
