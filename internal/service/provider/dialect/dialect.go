@@ -48,10 +48,11 @@ const MaxCalls = 16
 const bar = `(?:｜|\|)`
 
 var (
-	dsmlBlock     = regexp.MustCompile(`(?s)<` + bar + `DSML` + bar + `tool_calls>(.*?)</` + bar + `DSML` + bar + `tool_calls>`)
+	// markup is one block of either grammar: group 1 is the inside of a DSML
+	// block, group 2 the inside of a <tool_call> block.
+	markup        = regexp.MustCompile(`(?s)<` + bar + `DSML` + bar + `tool_calls>(.*?)</` + bar + `DSML` + bar + `tool_calls>|<tool_call>(.*?)</tool_call>`)
 	dsmlInvoke    = regexp.MustCompile(`(?s)<` + bar + `DSML` + bar + `invoke\s+name="([^"]+)"\s*>(.*?)</` + bar + `DSML` + bar + `invoke>`)
 	dsmlParameter = regexp.MustCompile(`(?s)<` + bar + `DSML` + bar + `parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?\s*>(.*?)</` + bar + `DSML` + bar + `parameter>`)
-	toolCallBlock = regexp.MustCompile(`(?s)<tool_call>(.*?)</tool_call>`)
 	qwenFunction  = regexp.MustCompile(`(?s)^<function=([^>\s]+)>(.*?)</function>$`)
 	qwenParameter = regexp.MustCompile(`(?s)<parameter=([^>\s]+)>(.*?)</parameter>`)
 	// openers are where markup starts, for hiding it from streamed text.
@@ -63,6 +64,9 @@ var (
 // every call names a Tool in offered. Anything else returns false and the
 // reply stays text: a partial recovery would run some of what the model asked
 // for and silently drop the rest.
+//
+// Markup quoted as code next to prose is an example and stays text; a reply
+// that is only a code block holding calls is still recovered (see requested).
 func Parse(content string, offered []llm.ToolDefinition) (Result, bool) {
 	if len(offered) == 0 {
 		return Result{}, false
@@ -71,22 +75,54 @@ func Parse(content string, offered []llm.ToolDefinition) (Result, bool) {
 	for _, tool := range offered {
 		tools[tool.Name] = tool
 	}
-	if blocks := dsmlBlock.FindAllStringSubmatchIndex(content, -1); len(blocks) > 0 {
-		return parseDSML(content, blocks, tools)
+	blocks, whole := requested(content, markup.FindAllStringSubmatchIndex(content, -1))
+	if len(blocks) == 0 {
+		return Result{}, false
 	}
-	if blocks := toolCallBlock.FindAllStringSubmatchIndex(content, -1); len(blocks) > 0 {
-		return parseToolCallBlocks(content, blocks, tools)
+	isDSML := blocks[0][2] >= 0
+	for _, block := range blocks {
+		if (block[2] >= 0) != isDSML {
+			return Result{}, false
+		}
 	}
-	return Result{}, false
+	var result Result
+	var ok bool
+	if isDSML {
+		result, ok = parseDSML(content, blocks, tools)
+	} else {
+		result, ok = parseToolCallBlocks(content, blocks, tools)
+	}
+	if ok && whole {
+		// Only the fences around the calls are left.
+		result.Text = ""
+	}
+	return result, ok
 }
 
-// Visible returns the part of streamed text before any tool-call markup, so a
-// live reply does not show markup that is about to become a tool call.
+// Visible returns the part of streamed text before any markup that is about to
+// become a tool call, so a live reply does not show it. Markup quoted as an
+// example is part of the reply and stays visible.
 func Visible(text string) string {
-	if loc := openers.FindStringIndex(text); loc != nil {
-		return strings.TrimRight(text[:loc[0]], " \t\r\n")
+	blocks := markup.FindAllStringIndex(text, -1)
+	// Markup still being written runs to the end of the text.
+	last := 0
+	if len(blocks) > 0 {
+		last = blocks[len(blocks)-1][1]
 	}
-	return text
+	if loc := openers.FindStringIndex(text[last:]); loc != nil {
+		blocks = append(blocks, []int{last + loc[0], len(text)})
+	}
+	if len(blocks) == 0 {
+		return text
+	}
+	live, whole := requested(text, blocks)
+	if whole {
+		return ""
+	}
+	if len(live) == 0 {
+		return text
+	}
+	return strings.TrimRight(text[:live[0][0]], " \t\r\n")
 }
 
 func parseDSML(content string, blocks [][]int, tools map[string]llm.ToolDefinition) (Result, bool) {
@@ -126,7 +162,7 @@ func parseDSML(content string, blocks [][]int, tools map[string]llm.ToolDefiniti
 func parseToolCallBlocks(content string, blocks [][]int, tools map[string]llm.ToolDefinition) (Result, bool) {
 	var result Result
 	for _, block := range blocks {
-		inner := strings.TrimSpace(content[block[2]:block[3]])
+		inner := strings.TrimSpace(content[block[4]:block[5]])
 		var dialect Dialect
 		var name string
 		arguments := map[string]any{}
