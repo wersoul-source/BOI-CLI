@@ -8,7 +8,7 @@ This is the entry point for Kampun or any Agent continuing BOI CLI.
 - Primary branch: `master`
 - Historical architecture baseline: `f5c0934`
 - Pre-W1.7 rollback baseline: `f3db72b`
-- Product version in source: `2.7.1` (released, tag `v2.7.1`). Architecture IV targets `3.0.0`
+- Product version in source: `2.8.0` (tag `v2.8.0` is pushed by the owner after the release PR merges; the last tag before it is `v2.7.1`). Architecture IV targets `3.0.0`
 - Language: Go `1.24.2` or later compatible toolchain
 - Main interfaces: TUI (`boi`) and non-interactive CLI (`boi ask`)
 
@@ -111,11 +111,13 @@ local-model run on Windows PowerShell, and the second-Provider verification.
 Locked and not started: step 6 (Agent packs, organisations, factory) and the
 browser UI (`docs/planning/BOI_WEB_UI_PLAN.md`, proposal only).
 
-## State at master `a05923f` (latest, 2026-11-03, unreleased since v2.7.1)
+## State at master `a05923f` (2026-11-03, released in v2.8.0)
 
-Architecture IV work merged to `master` through PRs #26–#30. Nothing here is
-tagged: the last tag is `v2.7.1`, and the next release number is the owner's
-call (`CHANGELOG.md`, "Unreleased — Architecture IV, Phase 0").
+Later work (audit layer S1, and S2.1, S2.2 and S2.4) is tracked in
+[`STABILIZATION_PLAN.md`](STABILIZATION_PLAN.md) and `CHANGELOG.md`.
+
+Architecture IV work merged to `master` through PRs #26–#30. It is in
+`CHANGELOG.md` under v2.8.0.
 
 **Done**
 
