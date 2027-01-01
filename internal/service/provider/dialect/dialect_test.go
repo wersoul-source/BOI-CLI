@@ -142,3 +142,124 @@ func TestVisibleHidesMarkup(t *testing.T) {
 		}
 	}
 }
+
+const (
+	hermesRead = "<tool_call>\n{\"name\": \"workspace__read\", \"arguments\": {\"path\": \"README.md\"}}\n</tool_call>"
+	qwenRead   = "<tool_call>\n<function=workspace__read>\n<parameter=path>\nREADME.md\n</parameter>\n</function>\n</tool_call>"
+	dsmlRead   = "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"workspace__read\">\n<｜DSML｜parameter name=\"path\" string=\"true\">README.md</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>"
+)
+
+// Markup quoted in a reply that also says something is an example, not a
+// request: running it would call a Tool nobody asked for (audit M6).
+func TestParseLeavesQuotedExamplesAsText(t *testing.T) {
+	for grammar, call := range map[string]string{"hermes": hermesRead, "qwen": qwenRead, "dsml": dsmlRead} {
+		cases := map[string]string{
+			"prose before":        "A tool call looks like this:\n\n```xml\n" + call + "\n```",
+			"prose after":         "```\n" + call + "\n```\nThat is the format.",
+			"comment inside":      "```\n# example\n" + call + "\n```",
+			"tilde fence":         "Example:\n~~~\n" + call + "\n~~~",
+			"longer fence":        "Example:\n````md\n```\n" + call + "\n```\n````",
+			"after a fence":       "Example:\n````md\n```\nx\n```\n" + call + "\n````",
+			"list item":           "Formats:\n1. ```xml\n     " + call + "\n     ```",
+			"block quote":         "Example:\n> ```\n> " + call + "\n> ```",
+			"crlf":                "Example:\r\n```\r\n" + call + "\r\n```\r\n",
+			"unclosed fence":      "Example:\n```xml\n" + call,
+			"inline code":         "Write `" + call + "` to call it.",
+			"two quoted examples": "One:\n```\n" + call + "\n```\nTwo:\n```\n" + call + "\n```",
+		}
+		for name, content := range cases {
+			t.Run(grammar+"/"+name, func(t *testing.T) {
+				if result, ok := Parse(content, offered); ok {
+					t.Fatalf("an example was recovered as a call: %+v", result)
+				}
+			})
+		}
+	}
+}
+
+// Some models put a real call in a code block. When the reply holds nothing
+// else there is no explanation it could be an example of, so it still runs.
+func TestParseRecoversAReplyThatIsOnlyAFencedCall(t *testing.T) {
+	for grammar, call := range map[string]string{"hermes": hermesRead, "qwen": qwenRead, "dsml": dsmlRead} {
+		cases := map[string]struct {
+			content string
+			calls   int
+		}{
+			"fenced":           {"```xml\n" + call + "\n```\n", 1},
+			"tilde":            {"~~~\n" + call + "\n~~~", 1},
+			"unclosed":         {"```\n" + call, 1},
+			"closed on line":   {"```\n" + call + "```", 1},
+			"inline code":      {"`" + call + "`", 1},
+			"two in one fence": {"```\n" + call + "\n" + call + "\n```", 2},
+			"two fences":       {"```\n" + call + "\n```\n\n```\n" + call + "\n```", 2},
+		}
+		for name, tc := range cases {
+			t.Run(grammar+"/"+name, func(t *testing.T) {
+				result, ok := Parse(tc.content, offered)
+				if !ok || len(result.Calls) != tc.calls {
+					t.Fatalf("got %+v ok=%v", result, ok)
+				}
+				if got := arguments(t, result.Calls[0]); got["path"] != "README.md" {
+					t.Fatalf("arguments = %v", got)
+				}
+				if result.Text != "" {
+					t.Fatalf("fence left in text: %q", result.Text)
+				}
+			})
+		}
+	}
+}
+
+// A call outside any code block still runs when the reply also quotes one or
+// shows other code, and only that call runs.
+func TestParseRunsOnlyTheUnquotedCall(t *testing.T) {
+	example := "```\n<tool_call>{\"name\":\"process__run\",\"arguments\":{\"command\":\"ls\"}}</tool_call>\n```"
+	for name, content := range map[string]string{
+		"example then call": "The format is:\n" + example + "\nNow I will use it.\n" + hermesRead,
+		"call then example": hermesRead + "\nThat used this format:\n" + example,
+		"other code first":  "Run ```go test``` later.\n```go\nx := 1\n```\n" + hermesRead,
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, ok := Parse(content, offered)
+			if !ok || len(result.Calls) != 1 || result.Calls[0].Name != "workspace__read" {
+				t.Fatalf("got %+v ok=%v", result, ok)
+			}
+			if !strings.Contains(result.Text, "```") {
+				t.Fatalf("the quoted code was dropped from the text: %q", result.Text)
+			}
+		})
+	}
+}
+
+// A fence inside a call's own argument is data: it neither hides that call
+// nor the next one.
+func TestParseIgnoresFencesInsideArguments(t *testing.T) {
+	run := "<tool_call><function=process__run><parameter=command>\ncat <<X\n```go\nx\nX\n</parameter></function></tool_call>"
+	result, ok := Parse("Writing it.\n"+run+"\n"+qwenRead, offered)
+	if !ok || len(result.Calls) != 2 {
+		t.Fatalf("got %+v ok=%v", result, ok)
+	}
+	if got := arguments(t, result.Calls[0]); got["command"] != "cat <<X\n```go\nx\nX" {
+		t.Fatalf("arguments = %v", got)
+	}
+}
+
+// While streaming, a quoted example is shown and a call is not.
+func TestVisibleShowsQuotedExamples(t *testing.T) {
+	example := "It looks like this:\n```\n" + hermesRead + "\n```\nDone."
+	if got := Visible(example); got != example {
+		t.Errorf("example hidden: %q", got)
+	}
+	partial := "It looks like this:\n```\n<tool_call>\n{\"name\""
+	if got := Visible(partial); got != partial {
+		t.Errorf("partial example hidden: %q", got)
+	}
+	for _, text := range []string{"```xml\n" + hermesRead + "\n```", "```xml\n<tool_call>\n{\"na"} {
+		if got := Visible(text); strings.Contains(got, "tool_call") {
+			t.Errorf("Visible(%q) showed a call: %q", text, got)
+		}
+	}
+	if got := Visible(example + "\n" + hermesRead); got != example {
+		t.Errorf("Visible = %q", got)
+	}
+}
